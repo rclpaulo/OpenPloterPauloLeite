@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Plotter Náutico Web - Estilo OpenCPN</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Barra Superior Estilo OpenCPN -->
+  <header class="top-toolbar">
+    <div class="toolbar-brand">
+      <span class="brand-icon">🧭</span>
+      <span class="brand-title">Plotter Náutico Web</span>
+    </div>
+
+    <div class="toolbar-actions">
+      <button id="btn-pan" class="tool-btn active" title="Navegar / Mover Carta">✋ Mover</button>
+      <button id="btn-waypoint" class="tool-btn" title="Plotar Waypoint com clique">📍 Waypoint</button>
+      <button id="btn-route" class="tool-btn" title="Traçar Derrota (clique na carta ou nos WPs)">📐 Nova Derrota</button>
+      <button id="btn-measure" class="tool-btn" title="Régua EBL/VRM">📏 Régua</button>
+      <div class="divider"></div>
+      <button id="btn-load-chart" class="tool-btn accent" title="Inserir Carta Náutica">🗺️ Cartas</button>
+      <button id="btn-ais-panel" class="tool-btn" title="Tráfego AIS ao Vivo">🚢 AIS</button>
+      <button id="btn-import-gpx" class="tool-btn" title="Importar Waypoints e Rotas (.gpx)">📂 Abrir GPX</button>
+      <button id="btn-export-gpx" class="tool-btn" title="Exportar Derrota e WPs (.gpx)">💾 Exportar GPX</button>
+      <button id="btn-clear-all" class="tool-btn danger" title="Limpar Tudo">🗑️ Limpar</button>
+    </div>
+
+    <!-- Inputs ocultos -->
+    <input type="file" id="gpx-file-input" accept=".gpx,application/gpx+xml,text/xml" class="hidden" />
+  </header>
+
+  <!-- Área Principal -->
+  <div class="workspace">
+    <!-- Mapa / Plotter -->
+    <main id="map-container">
+      <div id="map"></div>
+
+      <!-- Barra de Status Inferior -->
+      <div class="status-bar">
+        <div class="status-item">
+          <span class="status-label">POS:</span>
+          <span id="cursor-coords">00° 00.000' S | 000° 00.000' W</span>
+        </div>
+        <div class="status-item">
+          <span class="status-label">RUM / DIST:</span>
+          <span id="cursor-vector">---° / --- NM</span>
+        </div>
+        <div class="status-item">
+          <span class="status-label">AIS:</span>
+          <span id="ais-status-badge" class="ais-offline">Desconectado</span>
+        </div>
+      </div>
+
+      <!-- Banner de Rota Ativa -->
+      <div id="active-route-banner" class="route-banner hidden">
+        <span>Modo Derrota: Clique na carta ou sobre Waypoints existentes.</span>
+        <button id="btn-finish-route" class="banner-btn">✅ Concluir Derrota</button>
+      </div>
+    </main>
+
+    <!-- Painel Lateral de Navegação -->
+    <aside class="sidebar">
+      <div class="sidebar-tabs">
+        <button class="tab-btn active" data-tab="tab-waypoints">WPs</button>
+        <button class="tab-btn" data-tab="tab-routes">Derrotas</button>
+        <button class="tab-btn" data-tab="tab-charts">Cartas</button>
+        <button class="tab-btn" data-tab="tab-ais">AIS</button>
+      </div>
+
+      <!-- Aba Waypoints -->
+      <div id="tab-waypoints" class="tab-content active">
+        <div class="panel-header">
+          <h3>Waypoints</h3>
+          <button id="btn-add-wp-manual" class="mini-btn">+ Manual</button>
+        </div>
+
+        <!-- Barra de Criação de Derrota a partir de WPs Selecionados -->
+        <div class="wp-route-builder">
+          <div class="wp-builder-info">
+            <span>Ordem selecionada:</span>
+            <strong id="selected-wps-preview">Nenhum</strong>
+          </div>
+          <div class="wp-builder-actions">
+            <button id="btn-create-route-from-wps" class="primary-btn small-btn" disabled>🧭 Gerar Derrota dos WPs</button>
+            <button id="btn-clear-wp-selection" class="mini-btn" title="Limpar seleção">Limpar</button>
+          </div>
+        </div>
+
+        <div id="waypoints-list" class="item-list">
+          <p class="empty-msg">Nenhum waypoint plotado. Selecione 📍 Waypoint e clique na carta.</p>
+        </div>
+      </div>
+
+      <!-- Aba Derrotas -->
+      <div id="tab-routes" class="tab-content">
+        <div class="panel-header">
+          <h3>Derrotas</h3>
+          <div class="speed-control">
+            <label for="vessel-speed">Vel (kn):</label>
+            <input type="number" id="vessel-speed" value="10" min="1" max="50" step="0.5" />
+          </div>
+        </div>
+        <div id="routes-list" class="item-list">
+          <p class="empty-msg">Nenhuma derrota traçada. Crie na carta, a partir dos WPs ou abra um <strong>.GPX</strong>.</p>
+        </div>
+      </div>
+
+      <!-- Aba Cartas Náuticas -->
+      <div id="tab-charts" class="tab-content">
+        <div class="panel-header">
+          <h3>Cartas Náuticas</h3>
+        </div>
+        <div class="chart-form">
+          <p class="help-text">
+            Suporta <strong>GeoTIFF (.tif)</strong>, <strong>BSB/KAP (.kap)</strong> e <strong>Raster (.png, .jpg)</strong>. Selecione uma ou várias cartas adjacentes para formar mosaico.
+          </p>
+
+          <label class="file-upload-btn">
+            📁 Selecionar Carta(s) (.tif, .kap, .png)
+            <input type="file" id="chart-file-input" accept=".tif,.tiff,.kap,.bsb,image/png,image/jpeg,image/webp" multiple hidden />
+          </label>
+          <span id="selected-file-name" class="file-name">Nenhum arquivo selecionado</span>
+          <div id="chart-format-badge" class="format-badge hidden"></div>
+
+          <div class="coords-grid">
+            <div>
+              <label>Norte (Lat Máx)</label>
+              <input type="number" id="bound-north" step="0.0001" placeholder="-2.3000" />
+            </div>
+            <div>
+              <label>Sul (Lat Mín)</label>
+              <input type="number" id="bound-south" step="0.0001" placeholder="-2.7500" />
+            </div>
+            <div>
+              <label>Oeste (Lon Mín)</label>
+              <input type="number" id="bound-west" step="0.0001" placeholder="-44.5500" />
+            </div>
+            <div>
+              <label>Leste (Lon Máx)</label>
+              <input type="number" id="bound-east" step="0.0001" placeholder="-44.1500" />
+            </div>
+          </div>
+
+          <div class="slider-group">
+            <label>Opacidade da Carta: <span id="opacity-val">90%</span></label>
+            <input type="range" id="chart-opacity" min="0.1" max="1" step="0.05" value="0.9" />
+          </div>
+
+          <button id="btn-apply-chart" class="primary-btn">🗺️ Carregar Carta no Plotter</button>
+        </div>
+
+        <div id="loaded-charts-list" class="item-list"></div>
+      </div>
+
+      <!-- Aba AIS ao Vivo -->
+      <div id="tab-ais" class="tab-content">
+        <div class="panel-header">
+          <h3>Tráfego AIS ao Vivo</h3>
+          <span id="ais-vessel-count" class="badge-count">0 navios</span>
+        </div>
+
+        <div class="chart-form">
+          <p class="help-text">
+            Receba posições AIS em tempo real (MMSI, COG, SOG, Calado) da área visível na carta usando uma chave gratuita do <strong>AISStream.io</strong>.
+          </p>
+
+          <label style="font-size:0.75rem; color:#93a8c1;">API Key (AISStream.io):</label>
+          <input type="password" id="ais-api-key" class="full-input" placeholder="Cole sua API Key aqui..." />
+
+          <div class="ais-controls-row">
+            <button id="btn-ais-connect" class="primary-btn">📡 Conectar AIS</button>
+            <button id="btn-ais-disconnect" class="del-btn hidden">⏹ Parar</button>
+          </div>
+          <small class="help-text" style="margin-top:4px;">
+            A área de busca acompanha automaticamente o enquadramento atual da carta.
+          </small>
+        </div>
+
+        <div id="ais-vessels-list" class="item-list">
+          <p class="empty-msg">Nenhuma embarcação recebida. Insira sua chave AISStream e clique em Conectar.</p>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Modal Waypoint Manual -->
+  <div id="wp-modal" class="modal hidden">
+    <div class="modal-content">
+      <h3>Inserir Waypoint Manual</h3>
+      <label>Nome do WP:</label>
+      <input type="text" id="wp-name-input" placeholder="Ex: WP01 - Boia 01" />
+      <label>Latitude (Decimal, ex: -2.5542):</label>
+      <input type="number" id="wp-lat-input" step="0.00001" placeholder="-2.55420" />
+      <label>Longitude (Decimal, ex: -44.3685):</label>
+      <input type="number" id="wp-lon-input" step="0.00001" placeholder="-44.36850" />
+      <div class="modal-actions">
+        <button id="btn-cancel-wp" class="mini-btn">Cancelar</button>
+        <button id="btn-save-wp" class="primary-btn">Salvar WP</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bibliotecas Externas -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/geotiff@2.1.3/dist-browser/geotiff.js"></script>
+  <script src="script.js"></script>
+</body>
+</html>
