@@ -564,16 +564,8 @@ async function importGPXFile(file) {
 }
 
 // ============================================================================
-// Integração AIS ao Vivo (Open Waters AIS via WebSocket)
+// Integração AIS ao Vivo (Open Waters AIS - Endpoint Nativo /v1/stream)
 // ============================================================================
-
-const DEFAULT_OPEN_WATERS_TOKEN = "ak1.eyJraWQiOiJwZXJzb25hbC0yMDI2LTA4Iiwic3ViIjoiZWQyNTUxOTprajlqb1pDZ2c2VG9UOHVzWHJKbWxGQ0lrd014QkZ2X1BFXzJ5eUhrb25NIiwicm9sZSI6InBlcnNvbmFsIiwiZXhwIjowLCJpYXQiOjE3OTg2ODA1MzEsImNvbm5zIjoyLCJyYXRlIjo1MCwiYXJlYSI6NDAwLCJtbXNpcyI6NTB9.L8ZGkq80aw_T89ipB5HZ_Wz_xMDxa07OtE_d-i33SM_LRqFhB5GQR9tSDkSYhkmUmQixEdbmhZpywvIj6Zp1Ag";
-
-function getAISApiKey() {
-  const inputEl = document.getElementById("ais-api-key");
-  const typedKey = inputEl ? inputEl.value.trim() : "";
-  return typedKey || DEFAULT_OPEN_WATERS_TOKEN;
-}
 
 function getMapBoundingBoxesForAIS() {
   const b = map.getBounds();
@@ -581,16 +573,20 @@ function getMapBoundingBoxesForAIS() {
   const north = Math.min(90, b.getNorth());
   const west = Math.max(-180, b.getWest());
   const east = Math.min(180, b.getEast());
-  return [[[south, west], [north, east]]];
+  // Formato nativo Open Waters v1: [minLat, minLon, maxLat, maxLon]
+  return [L.point(south, west), L.point(north, east)];
+}
+
+function getBBoxV1() {
+  const b = map.getBounds();
+  const south = Number(Math.max(-90, b.getSouth()).toFixed(4));
+  const north = Number(Math.min(90, b.getNorth()).toFixed(4));
+  const west = Number(Math.max(-180, b.getWest()).toFixed(4));
+  const east = Number(Math.min(180, b.getEast()).toFixed(4));
+  return [[south, west, north, east]];
 }
 
 function connectAIS() {
-  const apiKey = getAISApiKey();
-  const inputEl = document.getElementById("ais-api-key");
-  if (inputEl && !inputEl.value.trim()) {
-    inputEl.value = apiKey;
-  }
-
   disconnectAIS(false);
 
   const badge = document.getElementById("ais-status-badge");
@@ -598,7 +594,7 @@ function connectAIS() {
   badge.className = "ais-offline";
 
   try {
-    const ws = new WebSocket("wss://ais.openwaters.io/v0/stream");
+    const ws = new WebSocket("wss://ais.openwaters.io/v1/stream");
     state.aisSocket = ws;
 
     ws.onopen = () => {
@@ -609,9 +605,8 @@ function connectAIS() {
       document.getElementById("btn-ais-disconnect").classList.remove("hidden");
 
       const subMsg = {
-        APIKey: apiKey,
-        BoundingBoxes: getMapBoundingBoxesForAIS(),
-        FilterMessageTypes: ["PositionReport", "ShipStaticData"]
+        type: "subscribe",
+        bbox: getBBoxV1()
       };
       ws.send(JSON.stringify(subMsg));
     };
@@ -620,18 +615,27 @@ function connectAIS() {
       try {
         const rawText = event.data instanceof Blob ? await event.data.text() : event.data;
         const msg = JSON.parse(rawText);
-        processAISMessage(msg);
+
+        if (msg.type === "error") {
+          console.warn("Aviso Open Waters AIS:", msg);
+          return;
+        }
+        if (msg.type !== "event") return;
+
+        processAISMessageV1(msg);
       } catch (err) {
         console.warn("Erro ao interpretar pacote AIS:", err);
       }
     };
 
-    ws.onerror = () => {
+    ws.onerror = (err) => {
+      console.error("Erro WebSocket AIS:", err);
       badge.textContent = "Erro de Conexão";
       badge.className = "ais-offline";
     };
 
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
+      console.warn("AIS fechado:", ev.code, ev.reason);
       state.aisConnected = false;
       badge.textContent = "Desconectado";
       badge.className = "ais-offline";
@@ -662,27 +666,22 @@ function updateAISSubscriptionBounds() {
   if (!state.aisConnected || !state.aisSocket || state.aisSocket.readyState !== WebSocket.OPEN) {
     return;
   }
-  const apiKey = getAISApiKey();
-  if (!apiKey) return;
-
   const subMsg = {
-    APIKey: apiKey,
-    BoundingBoxes: getMapBoundingBoxesForAIS(),
-    FilterMessageTypes: ["PositionReport", "ShipStaticData"]
+    type: "subscribe",
+    bbox: getBBoxV1()
   };
   state.aisSocket.send(JSON.stringify(subMsg));
 }
 
-function processAISMessage(msg) {
-  const meta = msg.MetaData || {};
-  const mmsi = String(meta.MMSI || "");
+function processAISMessageV1(ev) {
+  const mmsi = String(ev.mmsi || "");
   if (!mmsi) return;
 
   let vessel = state.aisVessels.get(mmsi) || {
     mmsi,
-    name: (meta.ShipName || "").trim() || `MMSI ${mmsi}`,
-    lat: meta.latitude,
-    lon: meta.longitude,
+    name: (ev.name || ev.ship_name || "").trim() || `MMSI ${mmsi}`,
+    lat: ev.lat,
+    lon: ev.lon,
     cog: 0,
     sog: 0,
     hdg: 511,
@@ -692,26 +691,16 @@ function processAISMessage(msg) {
     marker: null
   };
 
-  if (meta.ShipName && meta.ShipName.trim()) {
-    vessel.name = meta.ShipName.trim();
-  }
-
-  if (msg.MessageType === "PositionReport" && msg.Message?.PositionReport) {
-    const pos = msg.Message.PositionReport;
-    vessel.lat = pos.Latitude ?? vessel.lat;
-    vessel.lon = pos.Longitude ?? vessel.lon;
-    vessel.cog = Number.isFinite(pos.Cog) ? pos.Cog : vessel.cog;
-    vessel.sog = Number.isFinite(pos.Sog) ? pos.Sog : vessel.sog;
-    vessel.hdg = Number.isFinite(pos.TrueHeading) && pos.TrueHeading < 360 ? pos.TrueHeading : vessel.cog;
-    vessel.lastUpdate = Date.now();
-  }
-
-  if (msg.MessageType === "ShipStaticData" && msg.Message?.ShipStaticData) {
-    const st = msg.Message.ShipStaticData;
-    if (st.Name && st.Name.trim()) vessel.name = st.Name.trim();
-    if (st.Destination && st.Destination.trim()) vessel.destination = st.Destination.trim();
-    if (st.MaximumStaticDraught) vessel.draught = (st.MaximumStaticDraught / 10).toFixed(1);
-  }
+  if (ev.name && ev.name.trim()) vessel.name = ev.name.trim();
+  if (ev.ship_name && ev.ship_name.trim()) vessel.name = ev.ship_name.trim();
+  if (Number.isFinite(ev.lat)) vessel.lat = ev.lat;
+  if (Number.isFinite(ev.lon)) vessel.lon = ev.lon;
+  if (Number.isFinite(ev.cog)) vessel.cog = ev.cog;
+  if (Number.isFinite(ev.sog)) vessel.sog = ev.sog;
+  if (Number.isFinite(ev.heading) && ev.heading < 360) vessel.hdg = ev.heading;
+  if (ev.destination && ev.destination.trim()) vessel.destination = ev.destination.trim();
+  if (Number.isFinite(ev.draught) && ev.draught > 0) vessel.draught = ev.draught.toFixed(1);
+  vessel.lastUpdate = Date.now();
 
   if (!Number.isFinite(vessel.lat) || !Number.isFinite(vessel.lon)) return;
 
@@ -719,7 +708,7 @@ function processAISMessage(msg) {
   const isMoving = vessel.sog >= 0.5;
   const color = isMoving ? "#22c55e" : "#facc15";
 
-    const svgIcon = L.divIcon({
+  const svgIcon = L.divIcon({
     className: "ais-vessel-icon",
     iconSize: L.point(22, 22),
     iconAnchor: L.point(11, 11),
@@ -727,8 +716,6 @@ function processAISMessage(msg) {
              <polygon points="12,2 20,21 12,17 4,21" fill="${color}" stroke="#061321" stroke-width="1.5"/>
            </svg>`
   });
-
-
 
   const popupHtml = `
     <div style="font-size:12px; line-height:1.45;">
@@ -782,6 +769,7 @@ function renderAISList() {
     )
     .join("");
 }
+
 
 
 // ============================================================================
