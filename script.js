@@ -719,14 +719,15 @@ function processAISMessage(msg) {
   const isMoving = vessel.sog >= 0.5;
   const color = isMoving ? "#22c55e" : "#facc15";
 
-   const svgIcon = L.divIcon({
+    const svgIcon = L.divIcon({
     className: "ais-vessel-icon",
-    iconSize:,
-    iconAnchor:,
+    iconSize: L.point(22, 22),
+    iconAnchor: L.point(11, 11),
     html: `<svg width="22" height="22" viewBox="0 0 24 24" style="transform: rotate(${heading}deg);">
              <polygon points="12,2 20,21 12,17 4,21" fill="${color}" stroke="#061321" stroke-width="1.5"/>
            </svg>`
   });
+
 
 
   const popupHtml = `
