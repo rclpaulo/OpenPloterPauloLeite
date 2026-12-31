@@ -564,8 +564,16 @@ async function importGPXFile(file) {
 }
 
 // ============================================================================
-// Integração AIS ao Vivo (AISStream.io via WebSocket)
+// Integração AIS ao Vivo (Open Waters AIS via WebSocket)
 // ============================================================================
+
+const DEFAULT_OPEN_WATERS_TOKEN = "ak1.eyJraWQiOiJwZXJzb25hbC0yMDI2LTA4Iiwic3ViIjoiZWQyNTUxOTprajlqb1pDZ2c2VG9UOHVzWHJKbWxGQ0lrd014QkZ2X1BFXzJ5eUhrb25NIiwicm9sZSI6InBlcnNvbmFsIiwiZXhwIjowLCJpYXQiOjE3OTg2ODA1MzEsImNvbm5zIjoyLCJyYXRlIjo1MCwiYXJlYSI6NDAwLCJtbXNpcyI6NTB9.L8ZGkq80aw_T89ipB5HZ_Wz_xMDxa07OtE_d-i33SM_LRqFhB5GQR9tSDkSYhkmUmQixEdbmhZpywvIj6Zp1Ag";
+
+function getAISApiKey() {
+  const inputEl = document.getElementById("ais-api-key");
+  const typedKey = inputEl ? inputEl.value.trim() : "";
+  return typedKey || DEFAULT_OPEN_WATERS_TOKEN;
+}
 
 function getMapBoundingBoxesForAIS() {
   const b = map.getBounds();
@@ -577,10 +585,10 @@ function getMapBoundingBoxesForAIS() {
 }
 
 function connectAIS() {
-  const apiKey = document.getElementById("ais-api-key").value.trim();
-  if (!apiKey) {
-    alert("Insira sua API Key gratuita do AISStream.io antes de conectar.");
-    return;
+  const apiKey = getAISApiKey();
+  const inputEl = document.getElementById("ais-api-key");
+  if (inputEl && !inputEl.value.trim()) {
+    inputEl.value = apiKey;
   }
 
   disconnectAIS(false);
@@ -590,7 +598,7 @@ function connectAIS() {
   badge.className = "ais-offline";
 
   try {
-    const ws = new WebSocket("wss://stream.aisstream.io/v0/stream");
+    const ws = new WebSocket("wss://ais.openwaters.io/v0/stream");
     state.aisSocket = ws;
 
     ws.onopen = () => {
@@ -654,7 +662,7 @@ function updateAISSubscriptionBounds() {
   if (!state.aisConnected || !state.aisSocket || state.aisSocket.readyState !== WebSocket.OPEN) {
     return;
   }
-  const apiKey = document.getElementById("ais-api-key").value.trim();
+  const apiKey = getAISApiKey();
   if (!apiKey) return;
 
   const subMsg = {
@@ -713,8 +721,8 @@ function processAISMessage(msg) {
 
   const svgIcon = L.divIcon({
     className: "ais-vessel-icon",
-    iconSize: [22, 22],
-    iconAnchor: [11, 11],
+    iconSize:,
+    iconAnchor:,
     html: `<svg width="22" height="22" viewBox="0 0 24 24" style="transform: rotate(${heading}deg);">
              <polygon points="12,2 20,21 12,17 4,21" fill="${color}" stroke="#061321" stroke-width="1.5"/>
            </svg>`
@@ -772,6 +780,7 @@ function renderAISList() {
     )
     .join("");
 }
+
 
 // ============================================================================
 // Leitura de Cartas Náuticas (BSB/KAP, GeoTIFF, Raster + Mosaico Adjacente)
